@@ -68,17 +68,19 @@ USB의 EFI 파티션에 있는 `EFI/stela/stela.cfg`는 한 줄짜리 텍스트 
 | C | `--share-aliases on` | 같은 코드를 여러 주소에서 함께 씀 | `alias.txt` |
 | D | `--pack-preload on` | 쉬는 시간에 USB의 번역 팩을 미리 읽음 | `preload.txt` |
 
-USB를 꽂으면 보통 `/Volumes/STELA`로 자동 마운트됩니다.
-안 되면 `diskutil list`로 USB의 EFI 파티션 이름(예: `disk4s1`)을 확인하고 마운트합니다.
-그 경우 아래 편집 경로의 `/Volumes/STELA`는 실제 마운트된 경로로 바꿔 쓰세요.
+`stela.cfg`는 USB의 **EFI 파티션**에 있습니다. 맥에 USB를 꽂으면 보이는 `STAMBHA` 볼륨은 데이터 파티션이라 거기에는 없습니다.
+macOS는 EFI 파티션을 자동으로 마운트하지 않으므로, 먼저 `diskutil list external`에서 TYPE이 `EFI`인 파티션의 이름(예: `disk4s1`)을 확인하고 마운트합니다.
 
 ```bash
 sudo diskutil mount disk4s1
 ```
 
 ```bash
-nano /Volumes/STELA/EFI/stela/stela.cfg
+sudo nano /Volumes/EFI/EFI/stela/stela.cfg
 ```
+
+`/Volumes/EFI`가 아니면 위 마운트 명령의 출력에 나온 경로를 쓰세요.
+같은 파티션의 `EFI/BOOT/BOOTX64.EFI`가 USB의 부트 프로그램입니다. 이 파일의 크기와 지문(`shasum -a 256`)을 빌드 결과물 `stela.efi`와 비교하면, USB에 든 것이 테스트 빌드인지 확인할 수 있습니다.
 
 > 부팅이 안 되거나 멈추면, 방금 붙인 옵션을 지우면 원래대로 돌아옵니다.
 > 이 옵션들은 원작자가 "실기기에서 검증될 때까지 기본은 끔"으로 둔 것입니다.
