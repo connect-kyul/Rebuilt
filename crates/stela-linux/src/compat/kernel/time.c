@@ -35,6 +35,7 @@ static void atomic_minimum_us(u64 minimum)
     /* The delay spun and blocked nothing: a loop of them waiting on a
      * jiffies bound sees the time it spent. */
     stela_linux_jiffies_refresh();
+    stela_linux_delay_point();
 }
 
 /* The request's own shape is Stela's contract with its callers; a bad one
