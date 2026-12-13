@@ -356,11 +356,12 @@ pub(crate) fn emit_system_mode_position_independent(
 /// base a skipped access goes through was checked in the first copy and has
 /// moved since by immediates only, within the instructions an entry runs.
 ///
-/// `GuestState::loop_retired` counts the instructions of the iterations
-/// before the running one. Every exit adds it to the chain's retired count
-/// (`chain::Account::retired`) and clears it; a fault's settlement does
-/// so in the engine. Exits and faults then count the running iteration's
-/// instructions as a block's do.
+/// Each back edge adds the iteration's instructions to the chain's account
+/// (`chain::ACCOUNT`) itself, a register, so iterations carry no count
+/// through memory; an entry first sets `GuestState::loop_bound`, the
+/// account past which its next iteration would retire more than a block's
+/// bound. Exits and faults then count the running iteration's
+/// instructions as a block's do, and `GuestState::loop_retired` stays 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SelfLoop {
     /// The instructions of one iteration, its terminal included.
@@ -448,25 +449,60 @@ struct LoopExits {
     taken: Option<super::asm::Patch>,
 }
 
-/// `GuestState::loop_retired`.
-const LOOP_RETIRED: u32 = core::mem::offset_of!(crate::GuestState, loop_retired) as u32;
+/// `GuestState::loop_bound`.
+const LOOP_BOUND: u32 = core::mem::offset_of!(crate::GuestState, loop_bound) as u32;
 
-/// Move `GuestState::loop_retired`, less `less`, to the instructions the
-/// chain's account counts and clear it, before an exit of a [`SelfLoop`].
-fn settle_loop(asm: &mut Asm, less: u8, counts: bool) {
-    asm.mov_load(Size::Qword, Gpr::Rax, super::frame(LOOP_RETIRED));
-    if less != 0 {
-        asm.alu_imm8(Alu::Sub, Size::Qword, Gpr::Rax, less as i8);
-    }
+/// What `instructions` add to the chain's account.
+fn loop_step(instructions: u8) -> i32 {
+    i32::from(instructions) << super::chain::ACCOUNT_LANE_BITS
+}
+
+/// The instructions an entry of a [`SelfLoop`] of `instructions` may have
+/// retired at its back edge and still run again: the next iteration keeps
+/// the entry within [`SelfLoop::LIMIT`].
+fn loop_share(instructions: u8) -> i32 {
+    SelfLoop::LIMIT - i32::from(instructions) + 1
+}
+
+/// Set `GuestState::loop_bound` as a [`SelfLoop`]'s entry starts.
+fn bound_loop(asm: &mut Asm, instructions: u8) {
+    asm.lea(
+        Size::Qword,
+        Gpr::Rax,
+        Mem::base(
+            super::chain::ACCOUNT,
+            loop_share(instructions) << super::chain::ACCOUNT_LANE_BITS,
+        ),
+    );
+    asm.mov_store(Size::Qword, super::frame(LOOP_BOUND), Gpr::Rax);
+}
+
+/// Take `less` instructions the account counted back off it, before an
+/// exit of a [`SelfLoop`] of `instructions` whose rows count them.
+fn settle_loop(asm: &mut Asm, instructions: u8, less: u8, counts: bool) {
     // The engine's counts, while it profiles: the entry and what its
-    // iterations retired.
+    // iterations retired, the account's distance from the entry's.
     if counts {
+        asm.mov_load(Size::Qword, Gpr::Rax, super::frame(LOOP_BOUND));
+        asm.alu(Alu::Sub, Size::Qword, Gpr::Rax, super::chain::ACCOUNT);
+        asm.shift_imm(
+            super::asm::ShiftOp::Sar,
+            Size::Qword,
+            Gpr::Rax,
+            super::chain::ACCOUNT_LANE_BITS as u8,
+        );
         asm.place(Gpr::Rcx, super::chain::CONTROL_PLACE);
         asm.alu(
-            Alu::Add,
+            Alu::Sub,
             Size::Qword,
             Mem::base(Gpr::Rcx, super::chain::LOOP_ITERATED_OFFSET),
             Gpr::Rax,
+        );
+        asm.alu_imm32(
+            Alu::Add,
+            Size::Qword,
+            Mem::base(Gpr::Rcx, super::chain::LOOP_ITERATED_OFFSET),
+            loop_share(instructions) - i32::from(less),
         );
         asm.alu_imm8(
             Alu::Add,
@@ -475,15 +511,21 @@ fn settle_loop(asm: &mut Asm, less: u8, counts: bool) {
             1,
         );
     }
-    super::chain::account_add(asm);
-    asm.alu_imm8(Alu::And, Size::Qword, super::frame(LOOP_RETIRED), 0);
+    if less != 0 {
+        asm.alu_imm32(
+            Alu::Sub,
+            Size::Qword,
+            super::chain::ACCOUNT,
+            loop_step(less),
+        );
+    }
 }
 
 /// A [`SelfLoop`]'s branches that skip forward inside its body: for each,
 /// the branch's index and the index of the instruction it lands on (the
 /// terminal's is the body's length). The taken branch jumps there inside
 /// the loop's copy, after taking the instructions it skips off
-/// `GuestState::loop_retired`, so an iteration's count, a fault's position
+/// the chain's account, so an iteration's count, a fault's position
 /// and the entry's bound stay exact. At each landing nothing is held: the
 /// emitter forgets what registers held, its masked bases, and the range and
 /// stack checks' known bases, as at a block's start. Only where one run of
@@ -850,6 +892,13 @@ fn emit_selected(
     // is the next one emitted unless a group takes it.
     let mut next_class: Option<(usize, VectorUse)> = None;
     for copy in 0..if self_loop.is_some() { 2_usize } else { 1 } {
+        if copy == 0
+            && let Some(self_loop) = self_loop
+        {
+            // Each entry's share of iterations, from the account it enters
+            // with: nothing is held at the block's start.
+            bound_loop(&mut code.asm(), self_loop.instructions);
+        }
         if copy == 0
             && self_loop.is_some()
             && runs
@@ -1661,29 +1710,36 @@ fn emit_selected(
                 }
             }
             let mut asm = code.asm();
-            asm.alu_imm8(
+            asm.alu_imm32(
                 Alu::Add,
                 Size::Qword,
-                super::frame(LOOP_RETIRED),
-                self_loop.instructions as i8,
+                super::chain::ACCOUNT,
+                loop_step(self_loop.instructions),
             );
             if copy == 1 {
                 // Again only while the next iteration keeps the entry within
                 // the limit: a native run then retires no more per transfer
-                // than with blocks, which the engine's bounds assume.
-                asm.alu_imm32(
+                // than with blocks, which the engine's bounds assume. The
+                // account's lane is the entry's, so the bound compares its
+                // count alone.
+                asm.alu(
                     Alu::Cmp,
                     Size::Qword,
-                    super::frame(LOOP_RETIRED),
-                    SelfLoop::LIMIT - i32::from(self_loop.instructions) + 1,
+                    super::frame(LOOP_BOUND),
+                    super::chain::ACCOUNT,
                 );
-                let again = asm.jcc(Cond::B);
+                let again = asm.jcc(Cond::G);
                 asm.bind_back(again, loop_exits.start);
                 // The share is spent: the taken branch's own exit, which counts
                 // this iteration as a block's would.
                 super::pinned::write_back_locals(code, loop_exits.dirty);
                 let mut asm = code.asm();
-                settle_loop(&mut asm, self_loop.instructions, native.loop_counts);
+                settle_loop(
+                    &mut asm,
+                    self_loop.instructions,
+                    self_loop.instructions,
+                    native.loop_counts,
+                );
                 loop_exits.taken = Some(asm.jmp());
             }
             after = Held::NOTHING;
@@ -1728,11 +1784,11 @@ fn emit_selected(
                 super::flag_word::capture(code, borrow);
             }
             let mut asm = code.asm();
-            asm.alu_imm8(
+            asm.alu_imm32(
                 Alu::Sub,
                 Size::Qword,
-                super::frame(LOOP_RETIRED),
-                skipped as i8,
+                super::chain::ACCOUNT,
+                loop_step(skipped),
             );
             let land = asm.jmp();
             asm.bind_back(land, loop_exits.landings[copy][to].expect("a landing"));
@@ -1796,7 +1852,7 @@ fn emit_selected(
     let mut second_rows = vec![];
     // A region's direct exits, as it lays them out.
     let mut region_exits = None;
-    if let (Some(_), Some((_, Terminator::Branch(operation)))) = (self_loop, terminal) {
+    if let (Some(self_loop), Some((_, Terminator::Branch(operation)))) = (self_loop, terminal) {
         second_rows = block.source_map.split_off(loop_exits.first_rows);
         let (entry, conditional) = match *operation {
             Operation::Branch { target } => (target, false),
@@ -1815,7 +1871,7 @@ fn emit_selected(
             }
             super::pinned::write_back_locals(code, loop_exits.dirty);
             let mut asm = code.asm();
-            settle_loop(&mut asm, 0, native.loop_counts);
+            settle_loop(&mut asm, self_loop.instructions, 0, native.loop_counts);
             asm.jmp()
         });
         // One exit per branch run past, in their order, for both copies:
@@ -1851,7 +1907,7 @@ fn emit_selected(
             for jump in stored {
                 asm.bind(jump);
             }
-            settle_loop(&mut asm, 0, native.loop_counts);
+            settle_loop(&mut asm, self_loop.instructions, 0, native.loop_counts);
             side_exits.push((asm.jmp(), target.expect("a branch's jumps"), row));
         }
         let mut asm = code.asm();

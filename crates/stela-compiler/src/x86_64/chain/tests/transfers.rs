@@ -677,8 +677,9 @@ fn transfers_cost_what_their_path_runs() {
         ("cbz forward, side exit", Cost::new(8, 1, 1, 0)),
     ];
     assert_eq!(costs, expected);
-    // An iteration inside a self-loop, and one through its polled link.
-    assert_eq!(loop_iteration(true), Cost::new(6, 1, 0, 1));
+    // An iteration inside a self-loop, and one through its polled link:
+    // the loop counts in the account's register and only reads its bound.
+    assert_eq!(loop_iteration(true), Cost::new(6, 1, 0, 0));
     assert_eq!(loop_iteration(false), Cost::new(9 + polled, 2, 1, 0));
 }
 

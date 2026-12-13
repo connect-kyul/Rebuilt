@@ -133,6 +133,11 @@ pub struct GuestState {
     /// to each guest address it holds, so one copy serves every address its
     /// page is mapped at; other code never reads it.
     pub page_base: PageBase,
+    /// Where a native self-loop's entry stops iterating: the chain's account
+    /// (`x86_64::chain::ACCOUNT`) at which its next iteration would retire
+    /// more than a block's bound (`x86_64::block`'s loop mode). Each entry
+    /// sets it before it iterates; nothing else reads it.
+    pub loop_bound: LoopBound,
 }
 
 /// [`GuestState::page_base`]: where native code runs, no part of the
@@ -148,6 +153,20 @@ impl PartialEq for PageBase {
 }
 
 impl Eq for PageBase {}
+
+/// [`GuestState::loop_bound`]: scratch of a self-loop's entry, no part of
+/// the guest's state, so any two compare equal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct LoopBound(pub u64);
+
+impl PartialEq for LoopBound {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LoopBound {}
 
 /// [`GuestState::exit_rsp`]: a host stack address of the native run in
 /// progress, no part of the guest's state, so any two compare equal and
@@ -212,6 +231,7 @@ impl Default for GuestState {
             exit_rsp: ExitStack(0),
             account: 0,
             page_base: PageBase(0),
+            loop_bound: LoopBound(0),
         }
     }
 }
@@ -230,7 +250,7 @@ mod tests {
         // The page base comes last: every earlier offset, which compiled
         // and stored code holds, is the ABI's as before, and only position
         // independent code reads it.
-        assert_eq!(size_of::<GuestState>(), 928);
+        assert_eq!(size_of::<GuestState>(), 936);
         assert_eq!(offset_of!(GuestState, page_base), 920);
         assert_eq!(align_of::<GuestState>(), 8);
         assert_eq!(offset_of!(GuestState, x), 0);
@@ -247,6 +267,8 @@ mod tests {
         assert_eq!(offset_of!(GuestState, loop_retired), 896);
         assert_eq!(offset_of!(GuestState, exit_rsp), 904);
         assert_eq!(offset_of!(GuestState, account), 912);
+        assert_eq!(offset_of!(GuestState, page_base), 920);
+        assert_eq!(offset_of!(GuestState, loop_bound), 928);
     }
 
     #[test]
