@@ -33,6 +33,12 @@ pub(super) fn emit_with(asm: &mut Asm, operand: &Operand, target: TargetCpu) {
         }
         return;
     }
+    if let Kind::Low { width } = operand.kind
+        && !operand.subtract
+        && multiply_in_place(asm, operand, width)
+    {
+        return;
+    }
     load_with(asm, operand.left);
     match operand.kind {
         Kind::LeadingZeros { width } | Kind::LeadingSignBits { width } => {
@@ -206,6 +212,46 @@ pub(super) fn emit_with(asm: &mut Asm, operand: &Operand, target: TargetCpu) {
         asm.alu(Alu::Add, size(width), Rax, Rcx);
     }
     store_with(asm, operand.destination);
+}
+
+/// MUL, and MADD with an accumulator in another host register, whose
+/// destination lives in a host register (pinned code): the product is formed
+/// in the destination's register, where the staged form loads both sources
+/// into RAX and RCX and moves the product back. Whether it emitted: MSUB,
+/// an XZR source, a destination in the frame or an accumulator that is the
+/// destination take the staged form. A W product zero-extends as the staged
+/// one does: MOV, IMUL and ADD of a 32-bit register clear its upper half.
+fn multiply_in_place(asm: &mut Asm, operand: &Operand, width: Width) -> bool {
+    let (Some(Rm::Reg(destination)), Some(left), Some(right)) = (
+        asm.guest(operand.destination),
+        asm.guest(operand.left),
+        asm.guest(operand.right),
+    ) else {
+        return false;
+    };
+    let accumulator = match operand.accumulator {
+        Register::Zero => None,
+        register => match asm.guest(register) {
+            Some(Rm::Reg(host)) if host != destination => Some(host),
+            _ => return false,
+        },
+    };
+    let size = size(width);
+    // Multiplication commutes: a source already in the destination's
+    // register is multiplied in place, so neither source is overwritten
+    // before it is read.
+    if left == Rm::Reg(destination) {
+        asm.imul(size, destination, right);
+    } else if right == Rm::Reg(destination) {
+        asm.imul(size, destination, left);
+    } else {
+        asm.mov_load(size, destination, left);
+        asm.imul(size, destination, right);
+    }
+    if let Some(accumulator) = accumulator {
+        asm.alu(Alu::Add, size, destination, accumulator);
+    }
+    true
 }
 
 fn rotate_immediate(asm: &mut Asm, operand: &Operand, width: Width, amount: u8, target: TargetCpu) {
@@ -415,6 +461,8 @@ mod division_remainder_tests;
 
 #[cfg(test)]
 mod extract_tests;
+#[cfg(test)]
+mod multiply_tests;
 
 #[cfg(test)]
 mod tests {
