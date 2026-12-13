@@ -2269,8 +2269,9 @@ fn self_loops_check_their_bases_once_per_entry() {
     };
     let (linked, looped) = (compile(false), compile(true));
     assert_eq!(count(&linked.x86_64_code), 2);
-    // Both copies are there, and only the first checks.
-    assert!(looped.x86_64_code.len() > linked.x86_64_code.len() * 3 / 2);
+    // Both copies are there, and only the first checks. The loop's exits
+    // count in the account's register, so they add little beyond the copy.
+    assert!(looped.x86_64_code.len() > linked.x86_64_code.len() * 4 / 3);
     assert_eq!(count(&looped.x86_64_code), 2);
     assert_eq!(looped.source_map.len(), linked.source_map.len());
 }
