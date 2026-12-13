@@ -1391,6 +1391,14 @@ fn run_machine<H: Host>(
     machine.set_step_timing(options.profile);
     let (tlbi_keep, tlbi_verify_check) = options.tlbi_keep();
     machine.set_tlbi_keep(tlbi_keep, tlbi_verify_check);
+    machine.set_tlbi_keep_age(options.tlbi_keep_age());
+    if let Some(age) = options.tlbi_keep_age() {
+        output::arguments(format_args!(
+            "TLBI KEEP AGE {age} (--tlbi-keep-age): a kept ITLB entry filled {age} TLBIs of \
+             everything ago goes unverified, its page walked again at its next fetch{}\n",
+            if tlbi_keep { "" } else { "; nothing without --tlbi-keep on" }
+        ));
+    }
     if tlbi_keep {
         output::arguments(format_args!(
             "TLBI KEEP on (--tlbi-keep on): a TLBI of everything keeps the ITLB's contexts, \

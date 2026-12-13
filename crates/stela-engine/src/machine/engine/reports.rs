@@ -981,6 +981,9 @@ pub struct TlbiKeepCounts {
     /// entry's block key no longer what the walk recorded).
     pub kept: u64,
     pub dropped: u64,
+    /// ITLB entries verification dropped unchecked, filled
+    /// `--tlbi-keep-age` TLBIs of everything ago or more.
+    pub aged: u64,
     /// Under `--tlbi-verify-check`: the kept entries walked again in full,
     /// and those whose walk gave something else, which were dropped.
     pub checked: u64,
@@ -1009,6 +1012,7 @@ impl TlbiKeepCounts {
         self.forgotten += other.forgotten;
         self.kept += other.kept;
         self.dropped += other.dropped;
+        self.aged += other.aged;
         self.checked += other.checked;
         self.mismatches += other.mismatches;
         self.ticks += other.ticks;

@@ -493,6 +493,16 @@ pub const REFILL_CAP: &str = "--refill-cap";
 /// [`REFILL_CAP`]'s bound: the engine's fill log.
 pub const REFILL_CAP_PAGES: usize = 8192;
 
+/// With `--tlbi-keep on`, the TLBIs of everything an ITLB entry is kept
+/// across after its fill (`--tlbi-keep-age N`, [`TLBI_KEEP_AGES`]): an
+/// older one goes unverified, its page walked again when a fetch reaches
+/// it, so verification checks only recently filled pages. Unset, every
+/// entry is kept for as long as it verifies. A hand-written A/B setting
+/// setup never writes, so the options revision stays 13.
+pub const TLBI_KEEP_AGE: &str = "--tlbi-keep-age";
+/// [`TLBI_KEEP_AGE`]'s bounds.
+pub const TLBI_KEEP_AGES: core::ops::RangeInclusive<u64> = 1..=64;
+
 /// A read-only bring-up boot (`--core-trial`): runs a prepared `--bundle`
 /// from the USB on an explicit `--native-cores` count, its disks backed by
 /// engine memory (`--storage-ram`), so nothing it does persists. It is for
@@ -912,6 +922,9 @@ pub struct System {
     /// [`REFILL_CAP`]'s pages, unset where the line has none
     /// ([`Self::refill_cap`]).
     pub refill_cap: Option<usize>,
+    /// [`TLBI_KEEP_AGE`]'s TLBIs, unset where the line has none
+    /// ([`Self::tlbi_keep_age`]).
+    pub tlbi_keep_age: Option<u64>,
     /// A read-only bring-up boot ([`CORE_TRIAL`]).
     pub core_trial: bool,
     /// Run tier 2 ([`TIER2`]): `Some(true)` for `on`, `Some(false)` for
@@ -1106,6 +1119,7 @@ impl Default for System {
             tlbi_verify_check: false,
             share_aliases: None,
             refill_cap: None,
+            tlbi_keep_age: None,
             core_trial: false,
             tier2: None,
             tier2_check: false,
@@ -1348,6 +1362,12 @@ impl System {
     /// ([`REFILL_CAP`]), where the line sets them.
     pub fn refill_cap(&self) -> Option<usize> {
         self.refill_cap
+    }
+
+    /// The TLBIs of everything a kept ITLB entry lasts ([`TLBI_KEEP_AGE`]),
+    /// where the line sets them.
+    pub fn tlbi_keep_age(&self) -> Option<u64> {
+        self.tlbi_keep_age
     }
 
     /// The GPU links' power management: `--gpu-aspm`, else
@@ -1806,6 +1826,7 @@ impl fmt::Display for System {
         )?;
         line.value(I915_GUC, self.i915_guc.map(crate::intel_guc::Setting::name))?;
         line.value(REFILL_CAP, self.refill_cap)?;
+        line.value(TLBI_KEEP_AGE, self.tlbi_keep_age)?;
         line.flag(CORE_TRIAL, self.core_trial)?;
         line.value(TIER2, self.tier2.map(|on| if on { "on" } else { "off" }))?;
         line.flag(TIER2_CHECK, self.tier2_check)?;

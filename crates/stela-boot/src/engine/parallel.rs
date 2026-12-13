@@ -110,6 +110,9 @@ pub(crate) struct Settings {
     /// `--refill-cap` ([`stela_boot_core::options::System::refill_cap`]),
     /// as on the home machine.
     pub refill_cap: Option<usize>,
+    /// `--tlbi-keep-age` ([`stela_boot_core::options::System::tlbi_keep_age`]),
+    /// as on the home machine.
+    pub tlbi_keep_age: Option<u64>,
     /// `--hle` and `--hle-off`: the functions native routines replace, as
     /// on the home machine.
     pub hle: stela_engine::hle::Config,
@@ -150,6 +153,7 @@ pub(crate) fn spawn<H: Host>(
             tlbi_keep: settings.tlbi_keep,
             share_aliases: settings.share_aliases,
             refill_cap: settings.refill_cap,
+            tlbi_keep_age: settings.tlbi_keep_age,
             hle: settings.hle.clone(),
             tier2: settings.tier2,
         };
@@ -178,6 +182,7 @@ struct Pe {
     tlbi_keep: (bool, bool),
     share_aliases: bool,
     refill_cap: Option<usize>,
+    tlbi_keep_age: Option<u64>,
     hle: stela_engine::hle::Config,
     tier2: Option<stela_engine::machine::engine::tier2::Tier2Options>,
 }
@@ -196,6 +201,7 @@ impl Pe {
             tlbi_keep,
             share_aliases,
             refill_cap,
+            tlbi_keep_age,
             hle,
             tier2,
         } = self;
@@ -222,6 +228,7 @@ impl Pe {
         machine.set_step_timing(step_timing);
         machine.set_amx_model(amx_model);
         machine.set_tlbi_keep(tlbi_keep.0, tlbi_keep.1);
+        machine.set_tlbi_keep_age(tlbi_keep_age);
         machine.set_share_aliases(share_aliases);
         if let Some(pages) = refill_cap {
             let (_, unhit) = machine.refill_limits();

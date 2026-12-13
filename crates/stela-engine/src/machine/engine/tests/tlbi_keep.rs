@@ -136,6 +136,23 @@ fn the_acceptance_set_passes_with_the_contexts_kept() {
     }
 }
 
+/// The acceptance set passes under `--tlbi-keep-age`, even an age of one
+/// TLBI that ages out every entry filled before the last one; the check
+/// still finds nothing to drop.
+#[test]
+fn the_acceptance_set_passes_with_kept_entries_aged() {
+    for age in [1, 2, 4] {
+        let (failed, counts) = whole_tlbi_acceptance(&|machine| {
+            machine.set_tlbi_keep(true, true);
+            machine.set_tlbi_keep_age(Some(age));
+        });
+        assert!(failed.is_empty(), "age {age}: {failed:#?}");
+        assert!(counts.tlbis >= 5, "{counts:#?}");
+        assert_eq!(counts.mismatches, 0, "{counts:#?}");
+        assert_eq!(counts.checked, counts.kept, "{counts:#?}");
+    }
+}
+
 /// The mutation "keep without verifying": every scenario of the acceptance
 /// set fails.
 #[test]

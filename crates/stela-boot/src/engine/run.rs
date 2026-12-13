@@ -2907,14 +2907,15 @@ impl Heartbeat {
                     as u64;
                 output::arguments(format_args!(
                     "PES TLBI KEEP tlbis={} contexts={} verified={} forgotten={} kept={} \
-                     dropped={} checked={} mismatches(check)={} verify_ns_per_tlbi={ns_each} \
-                     kept/dropped{each}\n",
+                     dropped={} aged={} checked={} mismatches(check)={} \
+                     verify_ns_per_tlbi={ns_each} kept/dropped{each}\n",
                     keep.tlbis,
                     keep.contexts,
                     keep.verified,
                     keep.forgotten,
                     keep.kept,
                     keep.dropped,
+                    keep.aged,
                     keep.checked,
                     keep.mismatches,
                 ));

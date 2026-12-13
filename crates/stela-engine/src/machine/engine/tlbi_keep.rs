@@ -237,7 +237,22 @@ pub(super) struct TlbiKeep {
     records: BTreeMap<(u64, u64), u32>,
     /// The records by place, and the places of records that went.
     store: Vec<WalkRecord>,
+    /// The [`Self::generation`] each place's record was filled in.
+    filled: Vec<u64>,
     free: Vec<u32>,
+    /// The TLBIs of everything this PE kept the contexts across.
+    generation: u64,
+    /// `--tlbi-keep-age`: the TLBIs of everything an entry is kept across
+    /// after its fill, 0 for as long as it verifies. One filled before
+    /// that many goes unverified, as without the keep: its page is walked
+    /// again at its next fetch, which fills it anew. Without an age a
+    /// verification checks every page the context ran since its pages
+    /// last went (on 0.6.5 test 9 about 220 a verification, 1.9 ms a TLBI)
+    /// whether or not a fetch reaches it before the next TLBI; with one, a
+    /// page that runs between TLBIs misses once in `age` TLBIs instead of
+    /// once in each, and verification checks the pages filled in that span
+    /// alone.
+    age: u64,
     /// Contexts with an ITLB entry no record covers, which no verification
     /// can keep.
     incomplete: BTreeSet<u64>,
@@ -253,21 +268,31 @@ pub(super) struct TlbiKeep {
 impl TlbiKeep {
     /// Record the walk of `context`'s entry of `page`, over the one before.
     fn put(&mut self, context: u64, page: u64, record: WalkRecord) {
+        let generation = self.generation;
         if let Some(&at) = self.records.get(&(context, page)) {
             self.store[at as usize] = record;
+            self.filled[at as usize] = generation;
             return;
         }
         let at = match self.free.pop() {
             Some(at) => {
                 self.store[at as usize] = record;
+                self.filled[at as usize] = generation;
                 at
             }
             None => {
                 self.store.push(record);
+                self.filled.push(generation);
                 (self.store.len() - 1) as u32
             }
         };
         self.records.insert((context, page), at);
+    }
+
+    /// Whether the record at `at` was filled [`Self::age`] TLBIs of
+    /// everything ago or more, under an age.
+    fn aged(&self, at: u32) -> bool {
+        self.age != 0 && self.generation - self.filled[at as usize] >= self.age
     }
 
     /// Drop the record of `context`'s entry of `page`, if it has one.
@@ -307,8 +332,13 @@ impl<H: Host, D: Devices> Machine<H, D> {
         };
     }
 
-    /// Whether this machine keeps its contexts across a TLBI of everything,
-    /// and checks what it keeps.
+    /// Age kept entries out after `age` TLBIs of everything since their fill
+    /// (`--tlbi-keep-age`), or verify them for as long as they hold (`None`).
+    pub fn set_tlbi_keep_age(&mut self, age: Option<u64>) {
+        self.tlbi_keep.age = age.unwrap_or(0);
+    }
+
+    /// `--tlbi-keep`'s state: whether it keeps, and whether it checks.
     pub fn tlbi_keep(&self) -> (bool, bool) {
         (self.tlbi_keep.on, self.tlbi_keep.check)
     }
@@ -412,6 +442,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
             self.forget_contexts(1..=1, 1);
         }
         let kept = self.spaces[0].keep_all() + self.spaces[1].keep_all();
+        self.tlbi_keep.generation += 1;
         self.statistics.tlbi_keep.tlbis += 1;
         self.statistics.tlbi_keep.contexts += kept as u64;
         for half in 0..2 {
@@ -483,6 +514,14 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 self.tlbi_keep.take(number, page);
                 continue;
             };
+            // An entry filled too long ago goes unchecked: its page is
+            // walked again when a fetch reaches it, not at once.
+            if self.tlbi_keep.aged(at) {
+                self.itlb.set(held_at, chain::LookupEntry::default());
+                self.tlbi_keep.take(number, page);
+                self.statistics.tlbi_keep.aged += 1;
+                continue;
+            }
             let held = self.itlb.entry(held_at);
             #[cfg(test)]
             if self.tlbi_keep.unverified {

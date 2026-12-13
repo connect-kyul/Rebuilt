@@ -88,6 +88,15 @@ impl ParseState<'_> {
                     return Err(Error::DuplicateRefillCap);
                 }
             }
+            TLBI_KEEP_AGE => {
+                let age = value()
+                    .and_then(|word| word.parse::<u64>().ok())
+                    .filter(|age| TLBI_KEEP_AGES.contains(age))
+                    .ok_or(Error::TlbiKeepAge)?;
+                if options.tlbi_keep_age.replace(age).is_some() {
+                    return Err(Error::DuplicateTlbiKeepAge);
+                }
+            }
             TLBI_VERIFY_CHECK => flag(
                 &mut options.tlbi_verify_check,
                 Error::DuplicateTlbiVerifyCheck,

@@ -188,6 +188,7 @@ fn measure(keep: bool, busy: u64, idle: u64, rounds: u64, changes: u64) -> Total
     keep.forgotten -= earlier.forgotten;
     keep.kept -= earlier.kept;
     keep.dropped -= earlier.dropped;
+    keep.aged -= earlier.aged;
     keep.ticks -= earlier.ticks;
     totals.keep = keep;
     totals
@@ -217,7 +218,7 @@ fn tlbi_keep_cost() {
             "bench keep={keep} rounds={rounds} busy={busy} idle={idle} changes={changes}: per TLBI \
              tlbi_us={:.1} fetch_us={:.1} total_us={:.1} misses={:.1} reads={:.1} \
              refill_us={:.1} verify_us={:.1} contexts={:.1} verified={:.1} kept={:.1} \
-             dropped={:.1}",
+             dropped={:.1} aged={:.1}",
             each(totals.tlbi_ns),
             each(totals.fetch_ns),
             each(totals.tlbi_ns + totals.fetch_ns),
@@ -229,6 +230,7 @@ fn tlbi_keep_cost() {
             counts.verified as f64 / rounds as f64,
             counts.kept as f64 / rounds as f64,
             counts.dropped as f64 / rounds as f64,
+            counts.aged as f64 / rounds as f64,
         );
     }
 }

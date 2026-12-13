@@ -99,7 +99,7 @@ fn on(option: &str) -> bool {
     value(option) == "on"
 }
 
-fn forks() -> [Fork; 24] {
+fn forks() -> [Fork; 25] {
     [
         Fork {
             valid: &["--acpi-hardware"],
@@ -190,6 +190,21 @@ fn forks() -> [Fork; 24] {
                 ("--refill-cap 0x10", Error::RefillCap),
             ],
             duplicate: Some(Error::DuplicateRefillCap),
+        },
+        Fork {
+            valid: &[
+                "--tlbi-keep-age 1",
+                "--tlbi-keep-age 4",
+                "--tlbi-keep-age 64",
+            ],
+            set: |o, t| o.tlbi_keep_age = Some(value(t).parse().unwrap()),
+            bad: &[
+                ("--tlbi-keep-age", Error::TlbiKeepAge),
+                ("--tlbi-keep-age 0", Error::TlbiKeepAge),
+                ("--tlbi-keep-age 65", Error::TlbiKeepAge),
+                ("--tlbi-keep-age on", Error::TlbiKeepAge),
+            ],
+            duplicate: Some(Error::DuplicateTlbiKeepAge),
         },
         Fork {
             valid: &["--tlbi-verify-check"],
