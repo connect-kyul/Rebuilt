@@ -80,6 +80,14 @@ sudo nano /Volumes/EFI/EFI/stela/stela.cfg
 ```
 
 `/Volumes/EFI`가 아니면 위 마운트 명령의 출력에 나온 경로를 쓰세요.
+
+**주의: `choices.cfg`가 있으면 `stela.cfg`는 무시됩니다.** 설치를 마친 USB에는 시작 메뉴용 `EFI/stela/choices.cfg`가 생기고, 부팅 메뉴에서 고른 항목(예: macOS)의 줄이 `stela.cfg` 대신 쓰입니다. 로그에 `CHOICE options: its line in \EFI\stela\choices.cfg runs in place of stela.cfg's`가 보이면 이 경우입니다. 그때는 `choices.cfg`를 열어 macOS 항목 줄(이름, 탭, 옵션) **끝에** 옵션을 붙이세요.
+
+```bash
+sudo nano /Volumes/EFI/EFI/stela/choices.cfg
+```
+
+옵션이 실제로 켜졌는지는 로그로 확인합니다. `--tlbi-keep on`이면 `TLBI KEEP on`이라는 줄이 찍힙니다.
 같은 파티션의 `EFI/BOOT/BOOTX64.EFI`가 USB의 부트 프로그램입니다. 이 파일의 크기와 지문(`shasum -a 256`)을 빌드 결과물 `stela.efi`와 비교하면, USB에 든 것이 테스트 빌드인지 확인할 수 있습니다.
 
 > 부팅이 안 되거나 멈추면, 방금 붙인 옵션을 지우면 원래대로 돌아옵니다.
