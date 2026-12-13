@@ -7,14 +7,19 @@ name: test-build
 on:
   push:
     branches: ["claude/**"]
+    # A change to notes alone builds nothing new.
+    paths-ignore: ["*.md"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push waits for the running build instead of cancelling it: the
+# boot program's first build takes hours, and its caches are saved only
+# when it completes. Pushes in the meantime collapse into one pending run.
 concurrency:
   group: test-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
