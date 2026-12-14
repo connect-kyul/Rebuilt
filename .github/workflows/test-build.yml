@@ -10,9 +10,19 @@ on:
     # A change to notes alone builds nothing new.
     paths-ignore: ["*.md"]
   workflow_dispatch:
+    inputs:
+      app_run:
+        description: >-
+          The id of an earlier run whose stela-app artifact to reuse, building
+          no Stela.app: for when no macOS runner is free and the app is
+          unchanged. Empty builds it.
+        required: false
+        default: ""
 
 permissions:
   contents: read
+  # download-artifact reads an earlier run's stela-app (`app_run`).
+  actions: read
 
 # A newer push waits for the running build instead of cancelling it: the
 # boot program's first build takes hours, and its caches are saved only
@@ -54,6 +64,7 @@ jobs:
 
   app:
     needs: version
+    if: ${{ !inputs.app_run }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -77,6 +88,8 @@ jobs:
 
   efi:
     needs: [version, app]
+    # Also when the app was skipped for an earlier run's (`app_run`).
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.app.result == 'success' || (inputs.app_run && needs.app.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -155,6 +168,8 @@ jobs:
         with:
           name: stela-app
           path: app
+          run-id: ${{ inputs.app_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Unpack Stela.app
         run: |
