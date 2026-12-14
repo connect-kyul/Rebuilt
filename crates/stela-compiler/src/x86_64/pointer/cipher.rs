@@ -39,6 +39,13 @@
 //! zero), a signing of a non-canonical pointer and a failed authentication,
 //! goes to the service as a memo miss does, which computes it the engine's
 //! way. The computation clobbers RAX, R8 to R11, XMM0, XMM1 and flags.
+//!
+//! The whitening and the six rounds themselves are one shared routine
+//! ([`ROUNDS`]) the code calls through the cipher ([`Cipher::rounds`]), not
+//! a copy in every block: a signing or authentication sits in nearly every
+//! function's prologue and epilogue, and the rounds' 70 bytes in each of
+//! them filled the host's instruction cache. The call is 14 bytes, and the
+//! one routine stays in the cache.
 use super::{GENERIC_KEY, Lookup, TAG_WORDS, operands};
 use crate::Place;
 use crate::x86_64::asm::{Alu, Asm, BitTest, Cond, Gpr, Mem, Rm, ShiftOp, Size};
@@ -94,16 +101,69 @@ impl Range {
 
 /// What native code computes PAC results from, at a fixed host address.
 #[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cipher {
     /// Each tag word's key schedule ([`SCHEDULE`]).
     pub schedules: [[[u64; 2]; SCHEDULE]; TAG_WORDS],
     /// The instruction keys' ranges, then the data keys', each by bit 55.
     pub ranges: [[Range; 2]; 2],
+    /// The address of [`ROUNDS`], which native code calls for the rounds.
+    pub rounds: u64,
 }
+
+impl Default for Cipher {
+    fn default() -> Self {
+        Self {
+            schedules: Default::default(),
+            ranges: Default::default(),
+            rounds: rounds_routine(),
+        }
+    }
+}
+
+/// The address of the shared rounds routine on this host: zero where the
+/// host is no x86-64 machine, whose code never runs native blocks.
+pub fn rounds_routine() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        ROUNDS as usize as u64
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
+/// The shared rounds: XMM0 the pointer (low) and modifier (high), R10 the
+/// address of a key's schedule ([`SCHEDULE`] 16-byte words, aligned), and
+/// XMM0 the cipher on return. It changes nothing else, flags included, and
+/// uses the stack only for its return address.
+#[cfg(target_arch = "x86_64")]
+pub const ROUNDS: unsafe extern "C" fn() = rounds_body;
+
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+unsafe extern "C" fn rounds_body() {
+    core::arch::naked_asm!(
+        "pxor xmm0, xmmword ptr [r10]",
+        "aesenc xmm0, xmmword ptr [r10 + 16]",
+        "aesenc xmm0, xmmword ptr [r10 + 32]",
+        "aesenc xmm0, xmmword ptr [r10 + 48]",
+        "aesenc xmm0, xmmword ptr [r10 + 64]",
+        "aesenc xmm0, xmmword ptr [r10 + 80]",
+        "aesenc xmm0, xmmword ptr [r10 + 96]",
+        "ret",
+    )
+}
+
+const _: () = assert!(
+    SCHEDULE == 7,
+    "the routine runs the whitening and six rounds"
+);
 
 const SCHEDULES: usize = core::mem::offset_of!(Cipher, schedules);
 const RANGES: usize = core::mem::offset_of!(Cipher, ranges);
+const ROUTINE: usize = core::mem::offset_of!(Cipher, rounds);
 /// Bytes of a [`Range`], which bit 55 indexes.
 const RANGE_BYTES: i32 = core::mem::size_of::<Range>() as i32;
 const _: () = assert!(RANGE_BYTES == 64 && SCHEDULES.is_multiple_of(16));
@@ -114,25 +174,17 @@ const FIELD: usize = core::mem::offset_of!(Range, field);
 const SIGNED: usize = core::mem::offset_of!(Range, signed);
 const AUTHENTICATED: usize = core::mem::offset_of!(Range, authenticated);
 
-/// `operation` on XMM0 with ModRM.rm `rm`, a legacy SSE form.
-fn sse(asm: &mut Asm, opcode: &[u8], rm: impl Into<Rm>) {
-    asm.sse(Some(0x66), opcode, 0, rm);
-}
-
 /// The cipher of `data` and `modifier` under the schedule at R8 +
 /// `schedule` into XMM0, whose low half is the PAC: the whitening key and
-/// the six AES rounds of `pauth::keyed`. Clobbers XMM1.
-fn rounds(asm: &mut Asm, data: Gpr, modifier: Gpr, schedule: i32) {
-    const PXOR: [u8; 2] = [0x0f, 0xef];
-    const AESENC: [u8; 3] = [0x0f, 0x38, 0xdc];
+/// the six AES rounds of `pauth::keyed`, by the shared routine whose
+/// address is at R8 + `routine` ([`ROUNDS`]). Clobbers XMM1 and R10.
+fn rounds(asm: &mut Asm, data: Gpr, modifier: Gpr, schedule: i32, routine: i32) {
+    debug_assert!(!matches!(data, Gpr::R10) && !matches!(modifier, Gpr::R10));
     asm.movq_to_xmm(0, data);
     asm.movq_to_xmm(1, modifier);
     asm.punpcklqdq(0, Rm::Xmm(1));
-    let word = |index: i32| Mem::base(Gpr::R8, schedule + 16 * index);
-    sse(asm, &PXOR, word(0));
-    for round in 1..SCHEDULE as i32 {
-        sse(asm, &AESENC, word(round));
-    }
+    asm.lea(Size::Qword, Gpr::R10, Mem::base(Gpr::R8, schedule));
+    asm.call_rm(Mem::base(Gpr::R8, routine));
 }
 
 /// R11 the byte offset of the range bit 55 of RAX selects: 0 or
@@ -166,9 +218,10 @@ pub(super) fn compute(asm: &mut Asm, form: super::Form, tags: Place, cipher: Pla
     asm.alu_imm32(Alu::Cmp, Qword, Mem::base(R8, word), super::DISABLED as i32);
     let unopened = asm.jcc(Cond::Be);
     let schedule = at(SCHEDULES + usize::from(form.key) * SCHEDULE * 16);
+    let routine = at(ROUTINE);
     if form.key == GENERIC_KEY {
         // The generic key is never disabled: a closed one misses.
-        rounds(asm, Rax, modifier, schedule);
+        rounds(asm, Rax, modifier, schedule, routine);
         asm.movq_from_xmm(Rax, 0);
         asm.shift_imm(ShiftOp::Shr, Qword, Rax, 32);
         asm.shift_imm(ShiftOp::Shl, Qword, Rax, 32);
@@ -184,7 +237,7 @@ pub(super) fn compute(asm: &mut Asm, form: super::Form, tags: Place, cipher: Pla
     let mut misses = Vec::new();
     if form.kind != super::AUTHENTICATED {
         // The cipher of the pointer itself, a canonical one's input.
-        rounds(asm, Rax, modifier, schedule);
+        rounds(asm, Rax, modifier, schedule, routine);
         range_index(asm);
         asm.mov(Qword, R10, Rax);
         asm.alu_load(Alu::And, Qword, R10, range(EXTENSION));
@@ -201,7 +254,7 @@ pub(super) fn compute(asm: &mut Asm, form: super::Form, tags: Place, cipher: Pla
         asm.mov(Qword, R9, Rax);
         asm.alu_load(Alu::And, Qword, R9, range(KEPT));
         asm.alu_load(Alu::Or, Qword, R9, range(CANONICAL));
-        rounds(asm, R9, modifier, schedule);
+        rounds(asm, R9, modifier, schedule, routine);
         // Authentic when (p ^ pac) & M is the range's `authenticated`.
         asm.movq_from_xmm(R10, 0);
         asm.alu(Alu::Xor, Qword, R10, Rax);
