@@ -695,6 +695,9 @@ pub struct Counts {
     /// ([`super::Statistics::fetch_paths`], `itlb_misses`, `itlb_drops`,
     /// `lookup_forgets`).
     pub fetch_paths: [u64; 6],
+    /// With `--profile`: its fetches' time by part
+    /// ([`super::Statistics::fetch_split`]).
+    pub fetch_split: [u64; super::reports::FETCH_SPLITS],
     pub itlb_misses: [u64; 4],
     pub itlb_drops: [u64; 5],
     pub lookup_forgets: [u64; 4],
@@ -2877,6 +2880,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
             fetches: statistics.fetches,
             itlb: statistics.itlb,
             fetch_paths: statistics.fetch_paths,
+            fetch_split: statistics.fetch_split,
             itlb_misses: statistics.itlb_misses,
             itlb_drops: statistics.itlb_drops,
             lookup_forgets: statistics.lookup_forgets,

@@ -415,6 +415,16 @@ impl BranchMiss {
     pub(super) const COUNT: usize = Self::Found as usize + 1;
 }
 
+/// The parts of a fetch [`Statistics::fetch_split`] times.
+pub const FETCH_SPLITS: usize = 6;
+/// Their names: the start (the variant, the contexts, refills), the ITLB
+/// and block table probe, entering a block the probe found, the walk of a
+/// PC the probe lacked, what follows the walk up to the jump cache (the
+/// page's variant and leaf, the block the frame recorded), and the rest
+/// (the jump cache, the block index, a compile or install, linking).
+pub const FETCH_SPLIT_NAMES: [&str; FETCH_SPLITS] =
+    ["start", "probe", "enter", "walk", "variant", "rest"];
+
 /// How a fetch began ([`Statistics::fetch_paths`]): through the ITLB and the
 /// block table without a walk, with BTYPE zero or with an entry that admits
 /// the PE's BTYPE; or, leaving that path, because the ITLB lacked the page
@@ -619,6 +629,9 @@ pub struct Statistics {
     /// Fetches by whether they found their block through the ITLB and the
     /// block table without a walk, in `FetchPath`'s order.
     pub fetch_paths: [u64; 6],
+    /// With `--profile`: profile-clock ticks `Machine::fetch_block` spent,
+    /// by part, in [`FETCH_SPLIT_NAMES`]' order.
+    pub fetch_split: [u64; FETCH_SPLITS],
     /// Pages the ITLB lacked in the context it took their translation in
     /// (`itlb[0]`), by why, in `ItlbMiss`'s order.
     pub itlb_misses: [u64; 4],
@@ -1054,6 +1067,7 @@ impl core::ops::AddAssign for Statistics {
             fetches,
             itlb,
             fetch_paths,
+            fetch_split,
             itlb_misses,
             itlb_drops,
             itlb_sources,
@@ -1203,6 +1217,9 @@ impl core::ops::AddAssign for Statistics {
             *total += count;
         }
         for (total, count) in self.fetch_paths.iter_mut().zip(fetch_paths) {
+            *total += count;
+        }
+        for (total, count) in self.fetch_split.iter_mut().zip(fetch_split) {
             *total += count;
         }
         for (total, count) in self.itlb_misses.iter_mut().zip(itlb_misses) {

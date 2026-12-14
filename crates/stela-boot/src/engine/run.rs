@@ -2191,6 +2191,13 @@ impl Heartbeat {
             // fetch pages, finding shared blocks, installing blocks, walking
             // fetch translations and refilling dropped or remade pages, then
             // the pages each refill walked again on average.
+            // Per PE with `--profile`: its fetches' time by part
+            // (`Statistics::fetch_split`), in tenths of a percent of the
+            // interval, then the nanoseconds a fetch took on average.
+            let mut fetch_split = format!(
+                "PES FETCH SPLIT {}/ns_per_fetch (permille)",
+                stela_engine::machine::engine::FETCH_SPLIT_NAMES.join("/")
+            );
             let mut fetches = String::from(
                 "PES FETCH compile%/page%/shared%/install%/walk%/refill%/pages_per_refill",
             );
@@ -2433,6 +2440,25 @@ impl Heartbeat {
                     source(now, stela_engine::machine::engine::ITLB_REFILL_BATCHES).saturating_sub(
                         source(before, stela_engine::machine::engine::ITLB_REFILL_BATCHES),
                     );
+                {
+                    let split = |at: usize| now.fetch_split[at].saturating_sub(before.fetch_split[at]);
+                    fetch_split.push_str(&format!(" {pe}:"));
+                    for at in 0..stela_engine::machine::engine::FETCH_SPLITS {
+                        let permille = u128::from(split(at)) * 1000 / u128::from(elapsed.max(1));
+                        fetch_split.push_str(&format!("{permille}/"));
+                    }
+                    let total: u64 = (0..stela_engine::machine::engine::FETCH_SPLITS).map(split).sum();
+                    let count: u64 = now
+                        .fetches
+                        .iter()
+                        .zip(&before.fetches)
+                        .map(|(now, before)| now.saturating_sub(*before))
+                        .sum();
+                    let ns = u128::from(total) * 1_000_000_000
+                        / u128::from(tsc_hz.max(1))
+                        / u128::from(count.max(1));
+                    fetch_split.push_str(&format!("{ns}"));
+                }
                 fetches.push_str(&format!(
                     " {pe}:{}/{}/{}/{}/{}/{}/{}",
                     percent(now.compile_ticks.saturating_sub(before.compile_ticks)),
@@ -2770,6 +2796,9 @@ impl Heartbeat {
                 )
             ));
             output::arguments(format_args!("{fetches}\n"));
+            if per_pe.iter().any(|now| now.fetch_split.iter().any(|ticks| *ticks != 0)) {
+                output::arguments(format_args!("{fetch_split}\n"));
+            }
             let mut cache = None;
             if let Some(board) = machine.devices.hub().code_report() {
                 code.push_str(&board_code(&board, &self.board, tsc_hz));

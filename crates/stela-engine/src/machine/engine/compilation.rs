@@ -75,7 +75,20 @@ pub(super) fn grow_table(
 }
 
 impl<H: Host, D: Devices> Machine<H, D> {
+    /// With `--profile`: charge the profile clock's ticks since `since` to
+    /// the fetch's part `part` ([`Statistics::fetch_split`]); the clock now.
+    #[inline]
+    fn fetch_split(&mut self, part: usize, since: u64) -> u64 {
+        if self.step_timing.is_none() {
+            return 0;
+        }
+        let now = self.host.profile_ticks();
+        self.statistics.fetch_split[part] += now.wrapping_sub(since);
+        now
+    }
+
     pub(super) fn fetch_block(&mut self, pc: u64, single: bool) -> Result<Fetched, Stop> {
+        let split = self.timing_start();
         self.linked_at_install = None;
         let (context, context_id) = self.fetch_variant(single);
         // The numbers of the fetch's variant in either page guard, for every
@@ -113,6 +126,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
         // Branch Target exception, to the walk.
         self.landing_admitted = false;
         let btype = self.cpu.pstate.btype;
+        let split = self.fetch_split(0, split);
         let path = if single {
             FetchPath::Single
         } else if let Some((key, slot, held_in)) = self.current_entry(pc) {
@@ -120,6 +134,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
             self.note_refill_hit(pc, slot, held_in);
             let table = &self.code.table;
             let target = table.find(table.slot(pc, key), pc, key);
+            let split = self.fetch_split(1, split);
             if target.pc != pc || target.key != key {
                 FetchPath::TableMiss
             } else if target.targets & (1 << btype) == 0 {
@@ -135,16 +150,20 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 self.statistics.fetches[0] += 1;
                 self.link_direct_exit(pc);
                 self.entered(target.block as usize);
+                self.fetch_split(2, split);
                 return Ok(Fetched::Block(target.block as usize));
             }
         } else {
             FetchPath::ItlbMiss
         };
         self.statistics.fetch_paths[path as usize] += 1;
+        // The probe of an ITLB or table miss, from the start's end.
+        let split = self.fetch_split(1, split);
         let generation = self.translation_generation;
         let walking = self.host.counter();
         let walked = self.fetch_physical(pc);
         self.statistics.walk_ticks += self.host.counter().wrapping_sub(walking);
+        let split = self.fetch_split(3, split);
         let physical = match walked {
             Ok(physical) => physical,
             Err(Ok(exception)) => return Ok(Fetched::Exception(exception)),
@@ -181,9 +200,11 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 self.statistics.fetches[1] += 1;
                 self.link_direct_exit(pc);
                 self.entered(target.block as usize);
+                self.fetch_split(4, split);
                 return Ok(Fetched::Block(target.block as usize));
             }
         }
+        let split = self.fetch_split(4, split);
         let slot = (pc / INSTRUCTION) as usize % JUMP_CACHE;
         if let Some(entry) = self.jump[slot]
             && entry.pc == pc
@@ -195,6 +216,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
             self.statistics.fetches[2] += 1;
             self.remember_or_link(pc, entry.block);
             self.entered(entry.block);
+            self.fetch_split(5, split);
             return Ok(Fetched::Block(entry.block));
         }
         let mut indexed = variant_id
@@ -224,11 +246,15 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 // the code it compiled; the block stays for the next one.
                 if mail {
                     self.read_mail()?;
+                    self.fetch_split(5, split);
                     return self.fetch_block(pc, single);
                 }
                 match compiled {
                     Fetched::Block(index) => index,
-                    other => return Ok(other),
+                    other => {
+                        self.fetch_split(5, split);
+                        return Ok(other);
+                    }
                 }
             }
         };
@@ -246,6 +272,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
         }
         self.remember_or_link(pc, index);
         self.entered(index);
+        self.fetch_split(5, split);
         Ok(Fetched::Block(index))
     }
 

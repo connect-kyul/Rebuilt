@@ -17,11 +17,11 @@ use compilation::{PENDING_FLUSHES, PENDING_LISTS, REFILLS_PER_CONTEXT};
 use mirrors::*;
 use reports::*;
 pub use reports::{
-    DeviceRegister, Discard, Event, ExitWordsWalk, Footprint, FootprintWalk, ITLB_REFILL_BATCHES,
-    ITLB_REFILLED, MAIL_WAITS, MailWait, Occupancy, PeState, Requirement, RequirementKind, Reset,
-    Statistics, Stop, Surveyed, Suspension, TLBI_KEEP_SAMPLES, TRACE_HITS, TlbiKeepCounts,
-    TraceHit, WATCH_HITS, WHOLE_TLBI_SAMPLE_EVERY, WHOLE_TLBI_SAMPLE_WORDS, WHOLE_TLBI_SAMPLES,
-    WatchHit, WholeTlbiSites, WholeTlbiTrigger,
+    DeviceRegister, Discard, Event, ExitWordsWalk, FETCH_SPLIT_NAMES, FETCH_SPLITS, Footprint,
+    FootprintWalk, ITLB_REFILL_BATCHES, ITLB_REFILLED, MAIL_WAITS, MailWait, Occupancy, PeState,
+    Requirement, RequirementKind, Reset, Statistics, Stop, Surveyed, Suspension, TLBI_KEEP_SAMPLES,
+    TRACE_HITS, TlbiKeepCounts, TraceHit, WATCH_HITS, WHOLE_TLBI_SAMPLE_EVERY,
+    WHOLE_TLBI_SAMPLE_WORDS, WHOLE_TLBI_SAMPLES, WatchHit, WholeTlbiSites, WholeTlbiTrigger,
 };
 mod amx;
 pub use amx::{AmxCell, AmxCounts, AmxForms, FORMS};
