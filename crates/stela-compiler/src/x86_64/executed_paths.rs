@@ -281,11 +281,6 @@ fn prepare(state: &mut GuestState) {
             .add(CIPHER as usize + core::mem::offset_of!(pointer::cipher::Cipher, ranges))
             .cast::<[[pointer::cipher::Range; 2]; 2]>()
             .write(ranges);
-        anchors
-            .add(3 << 16)
-            .add(CIPHER as usize + core::mem::offset_of!(pointer::cipher::Cipher, rounds))
-            .cast::<u64>()
-            .write(pointer::cipher::rounds_routine());
         anchors.add(3 << 16).add(0x1c0).cast::<u64>().write(
             (authenticated as extern "sysv64" fn(*mut u8, u32, u64, u64) -> Pair) as usize as u64,
         );
